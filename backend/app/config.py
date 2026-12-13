@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     data_dir: str = str(BASE_DIR / "data")
     nhai_source_dir: str = str(BASE_DIR / "data" / "nhai-source")
     database_url: str = ""
+    seed_database_path: str = ""
+    free_tier_demo_mode: bool = False
+    render: bool = False
     max_upload_size_mb: int = 50
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000"
     log_level: str = "INFO"
@@ -75,6 +78,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def is_free_tier_demo(self) -> bool:
+        return bool(self.free_tier_demo_mode or self.render or str(self.data_dir).startswith("/tmp"))
 
 
 settings = Settings()

@@ -2,14 +2,20 @@
 
 import json
 import logging
+import os
+import sqlite3
+import tempfile
+import zipfile
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.app.config import BASE_DIR, settings
@@ -94,6 +100,18 @@ def _get_active_project(db: Session) -> Project:
     return proj
 
 
+@app.get("/health")
+def liveness_health(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    return {
+        "status": "ok",
+        "mode": "free_tier_demo" if settings.is_free_tier_demo else "standard",
+    }
+
+
 @app.get("/api/health")
 def health_check(db: Session = Depends(get_db)):
     proj = _get_active_project(db)
@@ -102,6 +120,7 @@ def health_check(db: Session = Depends(get_db)):
         "app": settings.app_name,
         "version": settings.app_version,
         "project_code": proj.code,
+        "free_tier_demo": settings.is_free_tier_demo,
         "ai_status": get_ai_status(),
     }
 
@@ -167,6 +186,7 @@ def get_dashboard(db: Session = Depends(get_db)):
 
     return {
         "project": ProjectOut.model_validate(proj),
+        "free_tier_demo": settings.is_free_tier_demo,
         "ai_status": get_ai_status(),
         "source_resources": [
             {
@@ -841,6 +861,72 @@ def download_report(report_id: int, db: Session = Depends(get_db)):
 def list_audit_logs(limit: int = 100, db: Session = Depends(get_db)):
     logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(min(limit, 300)).all()
     return {"logs": logs}
+
+
+@app.get("/api/admin/backup-db")
+def export_sqlite_backup(background_tasks: BackgroundTasks):
+    """Create and stream a transaction-safe SQLite backup using SQLite's backup API."""
+    db_url = settings.effective_database_url
+    if not db_url.startswith("sqlite:///"):
+        raise HTTPException(status_code=400, detail="SQLite backup export is only available for SQLite deployments.")
+
+    src_path = Path(db_url.replace("sqlite:///", "", 1))
+    if not src_path.exists():
+        raise HTTPException(status_code=404, detail="Active database not found.")
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    fd, tmp_name = tempfile.mkstemp(prefix=f"roadmind_backup_{ts}_", suffix=".db")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    tmp_path.unlink(missing_ok=True)
+
+    try:
+        src_conn = sqlite3.connect(str(src_path))
+        dst_conn = sqlite3.connect(str(tmp_path))
+        with dst_conn:
+            src_conn.backup(dst_conn)
+        src_conn.close()
+        dst_conn.close()
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail="Failed to create SQLite backup.")
+
+    background_tasks.add_task(tmp_path.unlink, True)
+    return FileResponse(
+        path=str(tmp_path),
+        filename=f"roadmind_backup_{ts}.db",
+        media_type="application/octet-stream",
+    )
+
+
+@app.get("/api/admin/export-uploads")
+def export_runtime_uploads(background_tasks: BackgroundTasks):
+    """Export files from the runtime uploads directory as a ZIP archive."""
+    uploads_dir = settings.uploads_path
+    files = [f for f in uploads_dir.iterdir() if f.is_file()] if uploads_dir.exists() else []
+    if not files:
+        raise HTTPException(status_code=404, detail="No runtime uploaded files found.")
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    fd, tmp_name = tempfile.mkstemp(prefix=f"roadmind_uploads_{ts}_", suffix=".zip")
+    os.close(fd)
+    tmp_zip = Path(tmp_name)
+    tmp_zip.unlink(missing_ok=True)
+
+    try:
+        with zipfile.ZipFile(str(tmp_zip), "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for f in files:
+                zf.write(str(f), arcname=f.name)
+    except Exception:
+        tmp_zip.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail="Failed to archive runtime uploads.")
+
+    background_tasks.add_task(tmp_zip.unlink, True)
+    return FileResponse(
+        path=str(tmp_zip),
+        filename=f"roadmind_uploads_{ts}.zip",
+        media_type="application/zip",
+    )
 
 
 # Serve React production build if present

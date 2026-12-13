@@ -12,6 +12,7 @@ frontend/dist/
 # Environment & Secrets
 .env
 
-# Runtime & Large NHAI Data (exceeds GitHub 100MB limit)
+# Runtime, Local Backups & Large NHAI Raw Archives (exceeds GitHub 100MB limit)
 data/
+backups/
 !.gitkeep

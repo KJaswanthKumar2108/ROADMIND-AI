@@ -2,16 +2,24 @@ services:
   - type: web
     name: roadmind-ai
     runtime: docker
-    plan: starter
-    healthCheckPath: /api/health
-    disk:
-      name: roadmind-data
-      mountPath: /app/data
-      sizeGB: 5
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
     envVars:
+      - key: PORT
+        value: "10000"
       - key: DATA_DIR
-        value: /app/data
+        value: /tmp/roadmind-runtime
       - key: NHAI_SOURCE_DIR
-        value: /app/data/nhai-source
+        value: /tmp/roadmind-runtime/nhai-source
+      - key: DATABASE_URL
+        value: sqlite:////tmp/roadmind-runtime/roadmind.db
+      - key: SEED_DATABASE_PATH
+        value: /app/seed-data/roadmind.db
+      - key: FREE_TIER_DEMO_MODE
+        value: "true"
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
       - key: GEMINI_API_KEY
         sync: false

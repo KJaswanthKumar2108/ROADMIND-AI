@@ -121,3 +121,20 @@ def test_xlsx_upload_cost_error_detection_and_report():
         dl = c.get(rep.json()["download_url"])
         assert dl.status_code == 200
         assert dl.headers["content-type"] == "application/pdf"
+
+
+def test_health_and_backup_export():
+    import sqlite3
+    with TestClient(app) as c:
+        h = c.get("/health")
+        assert h.status_code == 200
+        assert h.json()["status"] == "ok"
+
+        b = c.get("/api/admin/backup-db")
+        assert b.status_code == 200
+        assert "roadmind_backup_" in b.headers.get("content-disposition", "")
+        tmp_bk = _TEST_TMP / "downloaded_backup.db"
+        tmp_bk.write_bytes(b.content)
+        conn = sqlite3.connect(str(tmp_bk))
+        assert conn.execute("PRAGMA integrity_check;").fetchone()[0] == "ok"
+        conn.close()

@@ -42,6 +42,7 @@ export interface SourceResourceStatus {
 
 export interface DashboardData {
   project: ProjectInfo;
+  free_tier_demo?: boolean;
   ai_status: {
     provider: string;
     model: string;
