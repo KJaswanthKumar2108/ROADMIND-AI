@@ -138,3 +138,33 @@ def test_health_and_backup_export():
         conn = sqlite3.connect(str(tmp_bk))
         assert conn.execute("PRAGMA integrity_check;").fetchone()[0] == "ok"
         conn.close()
+
+
+def test_public_demo_mode_blocks_admin_exports():
+    from backend.app.config import settings
+    orig = settings.free_tier_demo_mode
+    try:
+        settings.free_tier_demo_mode = True
+        with TestClient(app) as c:
+            assert c.get("/api/admin/backup-db").status_code == 403
+            assert c.get("/api/admin/export-uploads").status_code == 403
+    finally:
+        settings.free_tier_demo_mode = orig
+
+
+def test_duplicate_ingestion_is_idempotent():
+    from backend.app.database import SessionLocal
+    from backend.app.models import Document, Project
+    from backend.app.services.ingestion import ingest_single_file
+    sample_csv = _TEST_TMP / "dup_check.csv"
+    sample_csv.write_text("col1,col2\na,b\n", encoding="utf-8")
+    db = SessionLocal()
+    try:
+        proj = db.query(Project).filter(Project.code == "NH-753B-GUJ").first()
+        d1 = ingest_single_file(db, proj.id, sample_csv, is_uploaded=True)
+        d2 = ingest_single_file(db, proj.id, sample_csv, is_uploaded=True)
+        assert d1.id == d2.id
+        cnt = db.query(Document).filter(Document.project_id == proj.id, Document.filename == "dup_check.csv").count()
+        assert cnt == 1
+    finally:
+        db.close()

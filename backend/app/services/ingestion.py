@@ -63,13 +63,15 @@ def classify_document_category(filename: str, path_str: str = "") -> str:
         return "TCS"
     if "furniture" in text or "signage" in text or "road furniture" in text:
         return "Road furniture"
+    if "plan & profile" in text or "plan and profile" in text or "alignment" in text or "curve report" in text or filename.lower().endswith(".kmz"):
+        return "TCS"
     if "traffic" in text:
         return "Traffic"
     if "pavement" in text or "cbr" in text or "soil" in text:
         return "Pavement"
     if "schedule" in text:
         return "Technical schedules"
-    if "cost" in text or "boq" in text or "estimate" in text or filename.lower().endswith((".xlsx", ".xls")):
+    if "cost" in text or "boq" in text or "estimate" in text:
         return "Cost estimates"
     if "patsc" in text or filename.lower().endswith(".pptx"):
         return "Presentations"
@@ -113,12 +115,13 @@ def _extract_pdf(file_path: Path, doc_id: int) -> tuple[list[dict[str, Any]], li
             text = page.get_text("text") or ""
             image_path: Optional[str] = None
 
-            # Render page thumbnail/preview for first 30 pages or drawing sheets (when text is sparse)
-            if page_num <= 30 or len(text.strip()) < 100:
+            # Render page thumbnail/preview for first 30 pages (or sparse-text sheets on standard PDFs)
+            if page_num <= 30 or (len(text.strip()) < 100 and file_path.stat().st_size <= 50 * 1024 * 1024):
                 try:
-                    pix = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5))
-                    img_file = render_dir / f"page_{page_num}.png"
-                    pix.save(str(img_file))
+                    scale = 0.5 if file_path.stat().st_size > 50 * 1024 * 1024 else 1.25
+                    pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale))
+                    img_file = render_dir / f"page_{page_num}.jpg"
+                    pix.save(str(img_file), jpg_quality=70)
                     image_path = str(img_file)
                 except Exception as render_exc:
                     logger.warning("Failed rendering page %s of %s: %s", page_num, file_path.name, render_exc)
@@ -137,37 +140,38 @@ def _extract_pdf(file_path: Path, doc_id: int) -> tuple[list[dict[str, Any]], li
         error_msg = f"PyMuPDF error: {exc}"
         logger.error("PDF extraction error on %s: %s", file_path, exc)
 
-    # Extract tables using pdfplumber (limit to first 80 pages for speed on massive DPRs)
-    try:
-        with pdfplumber.open(str(file_path)) as plumber_pdf:
-            for idx, p_page in enumerate(plumber_pdf.pages[:80]):
-                extracted_tables = p_page.extract_tables() or []
-                for t_idx, raw_table in enumerate(extracted_tables):
-                    if not raw_table or len(raw_table) < 2:
-                        continue
-                    cleaned_rows = [
-                        [str(cell).strip() if cell is not None else "" for cell in row]
-                        for row in raw_table
-                    ]
-                    first_row_str = " ".join(cleaned_rows[0])
-                    # If the first row contains a chainage (e.g. 128+940), it is a headerless continuation table
-                    if extract_chainages_from_text(first_row_str):
-                        headers = [f"Col {i + 1}" for i in range(len(cleaned_rows[0]))]
-                        rows = cleaned_rows
-                    else:
-                        headers = cleaned_rows[0]
-                        rows = cleaned_rows[1:]
-                    tables_data.append(
-                        {
-                            "page_number": idx + 1,
-                            "sheet_name": None,
-                            "table_index": t_idx,
-                            "headers": headers,
-                            "rows": rows,
-                        }
-                    )
-    except Exception as exc:
-        logger.warning("pdfplumber table extraction warning on %s: %s", file_path.name, exc)
+    # Extract tables using pdfplumber (skip huge CAD drawing PDFs > 50 MB for speed/memory)
+    if file_path.stat().st_size <= 50 * 1024 * 1024:
+        try:
+            with pdfplumber.open(str(file_path)) as plumber_pdf:
+                for idx, p_page in enumerate(plumber_pdf.pages[:80]):
+                    extracted_tables = p_page.extract_tables() or []
+                    for t_idx, raw_table in enumerate(extracted_tables):
+                        if not raw_table or len(raw_table) < 2:
+                            continue
+                        cleaned_rows = [
+                            [str(cell).strip() if cell is not None else "" for cell in row]
+                            for row in raw_table
+                        ]
+                        first_row_str = " ".join(cleaned_rows[0])
+                        # If the first row contains a chainage (e.g. 128+940), it is a headerless continuation table
+                        if extract_chainages_from_text(first_row_str):
+                            headers = [f"Col {i + 1}" for i in range(len(cleaned_rows[0]))]
+                            rows = cleaned_rows
+                        else:
+                            headers = cleaned_rows[0]
+                            rows = cleaned_rows[1:]
+                        tables_data.append(
+                            {
+                                "page_number": idx + 1,
+                                "sheet_name": None,
+                                "table_index": t_idx,
+                                "headers": headers,
+                                "rows": rows,
+                            }
+                        )
+        except Exception as exc:
+            logger.warning("pdfplumber table extraction warning on %s: %s", file_path.name, exc)
 
     return pages_data, tables_data, page_count, error_msg
 
@@ -190,7 +194,8 @@ def _extract_xlsx(file_path: Path) -> tuple[list[dict[str, Any]], list[dict[str,
             rows_text: list[str] = []
             table_rows: list[list[str]] = []
 
-            for r_idx in range(1, ws_f.max_row + 1):
+            max_r = min(ws_f.max_row, 2500)
+            for r_idx in range(1, max_r + 1):
                 row_vals: list[str] = []
                 row_formulas: list[Optional[str]] = []
                 row_cached: list[Any] = []
@@ -308,6 +313,48 @@ def _extract_pptx(file_path: Path) -> tuple[list[dict[str, Any]], list[dict[str,
         logger.error("PPTX extraction error on %s: %s", file_path, exc)
 
     return pages_data, tables_data, slide_count, error_msg
+
+
+def _extract_kmz(file_path: Path) -> tuple[list[dict[str, Any]], int, Optional[str]]:
+    import xml.etree.ElementTree as ET
+    try:
+        with zipfile.ZipFile(str(file_path), "r") as zf:
+            kml_name = next((n for n in zf.namelist() if n.lower().endswith(".kml")), None)
+            if not kml_name:
+                return [], 0, "No KML file found inside KMZ archive"
+            kml_bytes = zf.read(kml_name)
+        root = ET.fromstring(kml_bytes)
+        placemarks = []
+        lats, lons = [], []
+        for elem in root.iter():
+            tag = elem.tag.split("}")[-1]
+            if tag == "Placemark":
+                name_el = next((c for c in elem if c.tag.split("}")[-1] == "name"), None)
+                if name_el is not None and name_el.text:
+                    placemarks.append(name_el.text.strip())
+            elif tag == "coordinates" and elem.text:
+                for token in elem.text.strip().split():
+                    parts = token.split(",")
+                    if len(parts) >= 2:
+                        try:
+                            lon, lat = float(parts[0]), float(parts[1])
+                            lons.append(lon)
+                            lats.append(lat)
+                        except ValueError:
+                            pass
+        bounds = (
+            f"Latitude range: {min(lats):.5f} to {max(lats):.5f}, Longitude range: {min(lons):.5f} to {max(lons):.5f}"
+            if lats and lons
+            else "No numeric coordinates parsed"
+        )
+        summary = (
+            f"KMZ Archive: {file_path.name} (KML: {kml_name})\n"
+            f"Coordinate points parsed: {len(lats)}\n{bounds}\n"
+            f"Sample Placemarks ({len(placemarks)} total): {', '.join(placemarks[:40])}"
+        )
+        return [{"page_number": 1, "page_label": "KML Alignment Summary", "extracted_text": summary, "ocr_used": False, "image_path": None}], 1, None
+    except Exception as exc:
+        return [], 0, f"KMZ extraction error: {exc}"
 
 
 def _extract_image(file_path: Path) -> tuple[list[dict[str, Any]], int, Optional[str]]:
@@ -545,7 +592,10 @@ def ingest_single_file(
 
     existing = (
         db.query(Document)
-        .filter(Document.project_id == project_id, Document.original_path == orig_path_str)
+        .filter(
+            Document.project_id == project_id,
+            (Document.original_path == orig_path_str) | ((Document.filename == file_path.name) & (Document.file_hash == file_hash)),
+        )
         .first()
     )
     if existing and existing.file_hash == file_hash and existing.processing_status == "processed":
@@ -556,7 +606,7 @@ def ingest_single_file(
         db.flush()
 
     ext = file_path.suffix.lower().lstrip(".")
-    file_type = ext if ext in ("pdf", "xlsx", "xls", "pptx", "csv", "png", "jpg", "jpeg") else "other"
+    file_type = ext if ext in ("pdf", "xlsx", "xls", "pptx", "csv", "kmz", "png", "jpg", "jpeg") else "other"
     if file_type in ("png", "jpg", "jpeg"):
         file_type = "image"
     category = category_override or classify_document_category(file_path.name, orig_path_str)
@@ -588,6 +638,8 @@ def ingest_single_file(
         pages_data, tables_data, boq_analysis, page_count, error_msg = _extract_xlsx(file_path)
     elif file_type == "pptx":
         pages_data, tables_data, page_count, error_msg = _extract_pptx(file_path)
+    elif file_type == "kmz":
+        pages_data, page_count, error_msg = _extract_kmz(file_path)
     elif file_type == "image":
         pages_data, page_count, error_msg = _extract_image(file_path)
     elif file_type == "csv":
@@ -643,7 +695,7 @@ def ingest_single_file(
         )
 
     _parse_tcs_from_tables_and_text(db, project_id, doc, pages_data, tables_data)
-    if boq_analysis:
+    if boq_analysis and doc.category == "Cost estimates":
         _parse_boq_and_cost_findings(db, project_id, doc, boq_analysis)
 
     record_audit_log(
@@ -654,7 +706,8 @@ def ingest_single_file(
         entity_id=str(doc.id),
         details=f"Ingested {doc.filename} ({doc.category}, {doc.page_count} pages, status={doc.processing_status})",
     )
-    db.flush()
+    db.commit()
+    logger.info("Ingested %s (%s, %s pages, %s)", doc.filename, doc.category, doc.page_count, doc.processing_status)
     return doc
 
 
@@ -671,6 +724,15 @@ def scan_and_ingest_nhai_sources(db: Session, project_id: int) -> dict[str, Any]
             p = src_dir / cname
             if p.exists():
                 found_path = p
+                break
+            # Also search recursively for extracted folders or nested files
+            stem_dir = src_dir / Path(cname).stem
+            if stem_dir.exists() and stem_dir.is_dir():
+                found_path = stem_dir
+                break
+            nested = next((m for m in src_dir.rglob(cname) if m.is_file()), None)
+            if nested:
+                found_path = nested
                 break
 
         status_row = (
@@ -699,7 +761,18 @@ def scan_and_ingest_nhai_sources(db: Session, project_id: int) -> dict[str, Any]
             continue
 
         status_row.resolved_path = str(found_path)
-        if res["type"] == "zip":
+        if found_path.is_dir():
+            extracted_files = [
+                f for f in found_path.rglob("*")
+                if f.is_file() and f.suffix.lower() in (".pdf", ".xlsx", ".xls", ".pptx", ".kmz", ".png", ".jpg", ".jpeg", ".csv")
+            ]
+            for ef in extracted_files:
+                ingest_single_file(db, project_id, ef, category_override=None, is_uploaded=False)
+                summary["processed_files"] += 1
+            status_row.status = "extracted"
+            status_row.extracted_file_count = len(extracted_files)
+            status_row.error_message = None
+        elif res["type"] == "zip":
             target_sub = ext_dir / Path(found_path.stem).name
             target_sub.mkdir(parents=True, exist_ok=True)
             try:
@@ -742,13 +815,12 @@ def scan_and_ingest_nhai_sources(db: Session, project_id: int) -> dict[str, Any]
                 status_row.error_message = str(exc)
                 summary["errors"].append(f"{found_path.name}: {exc}")
 
-    # Also ingest any other PDF/XLSX/PPTX files placed directly in data/nhai-source/
-    known_names = {c for r in EXPECTED_NHAI_RESOURCES for c in ([r["expected_name"]] + r["alt_names"])}
-    for extra_file in src_dir.iterdir():
-        if extra_file.is_file() and extra_file.name not in known_names:
-            if extra_file.suffix.lower() in (".pdf", ".xlsx", ".xls", ".pptx", ".png", ".jpg", ".jpeg", ".csv"):
-                ingest_single_file(db, project_id, extra_file, is_uploaded=False)
-                summary["processed_files"] += 1
+    # Also recursively ingest any other files in data/nhai-source/ (e.g., Plan & Profile & Alignment Data/)
+    supported_exts = {".pdf", ".xlsx", ".xls", ".pptx", ".kmz", ".png", ".jpg", ".jpeg", ".csv"}
+    for extra_file in src_dir.rglob("*"):
+        if extra_file.is_file() and extra_file.suffix.lower() in supported_exts:
+            ingest_single_file(db, project_id, extra_file, is_uploaded=False)
+            summary["processed_files"] += 1
 
     db.commit()
     return summary

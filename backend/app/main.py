@@ -416,9 +416,20 @@ def get_document_page_image(doc_id: int, page_num: int, db: Session = Depends(ge
         .filter(DocumentPage.document_id == doc_id, DocumentPage.page_number == page_num)
         .first()
     )
-    if not page or not page.image_path or not Path(page.image_path).exists():
+    if not page or not page.image_path:
         raise HTTPException(status_code=404, detail="Page image not available.")
-    return FileResponse(page.image_path)
+
+    img_name = Path(page.image_path).name
+    candidates = [
+        Path(page.image_path),
+        settings.page_images_path / f"doc_{doc_id}" / img_name,
+        BASE_DIR / "seed-data" / "page_images" / f"doc_{doc_id}" / img_name,
+        Path("/app/seed-data/page_images") / f"doc_{doc_id}" / img_name,
+    ]
+    resolved = next((p for p in candidates if p.exists() and p.is_file()), None)
+    if not resolved:
+        raise HTTPException(status_code=404, detail="Page image not available.")
+    return FileResponse(str(resolved))
 
 
 @app.get("/api/documents/{doc_id}/file")
@@ -865,7 +876,9 @@ def list_audit_logs(limit: int = 100, db: Session = Depends(get_db)):
 
 @app.get("/api/admin/backup-db")
 def export_sqlite_backup(background_tasks: BackgroundTasks):
-    """Create and stream a transaction-safe SQLite backup using SQLite's backup API."""
+    """Create and stream a transaction-safe SQLite backup using SQLite's backup API (disabled in public demo mode)."""
+    if settings.is_free_tier_demo:
+        raise HTTPException(status_code=403, detail="Administrative database export is disabled in public demo mode.")
     db_url = settings.effective_database_url
     if not db_url.startswith("sqlite:///"):
         raise HTTPException(status_code=400, detail="SQLite backup export is only available for SQLite deployments.")
@@ -901,7 +914,9 @@ def export_sqlite_backup(background_tasks: BackgroundTasks):
 
 @app.get("/api/admin/export-uploads")
 def export_runtime_uploads(background_tasks: BackgroundTasks):
-    """Export files from the runtime uploads directory as a ZIP archive."""
+    """Export files from the runtime uploads directory as a ZIP archive (disabled in public demo mode)."""
+    if settings.is_free_tier_demo:
+        raise HTTPException(status_code=403, detail="Administrative upload export is disabled in public demo mode.")
     uploads_dir = settings.uploads_path
     files = [f for f in uploads_dir.iterdir() if f.is_file()] if uploads_dir.exists() else []
     if not files:

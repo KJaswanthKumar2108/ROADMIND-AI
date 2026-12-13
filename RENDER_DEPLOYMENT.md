@@ -3,13 +3,13 @@
 ## Architecture Overview
 - **Single Web Service (`roadmind-ai`)**: Runs inside one Docker container on Render's **Free** plan (`512 MB` RAM, no persistent disk).
 - **Same-Origin Serving**: FastAPI (`backend.app.main:app`) serves the compiled React + Vite SPA (`/` and `/assets/*`) and all `/api/*` endpoints on `0.0.0.0:$PORT` (default `10000`).
-- **Immutable Baseline Database**: `seed-data/roadmind.db` is packaged read-only at `/app/seed-data/roadmind.db` (containing all 11 NHAI documents, 622 pages, 126 TCS intervals, 1,289 cost formula errors, 47 environmental obligations, and 6 audit findings).
+- **Immutable Baseline Database & Previews**: `seed-data/roadmind.db` is packaged read-only at `/app/seed-data/roadmind.db` (containing all **15** NHAI documents, **774** pages, **126** TCS intervals, **1,289** cost formula errors, **33** environmental obligations, and **6** audit findings), alongside compact rendered drawing previews in `/app/seed-data/page_images/` (including `Netrang Road Furniture Drawing.pdf` and `NH 753B - Plan & Profile.pdf`).
 - **Runtime Working Database**: At startup, if `/tmp/roadmind-runtime/roadmind.db` does not exist, it is initialized via SQLite's `backup()` API from `/app/seed-data/roadmind.db` and verified with `PRAGMA integrity_check;`.
 
-## Render Free Limitations (Important)
+## Render Free Limitations & Public Security
 - Render Free uses **ephemeral container storage** (`/tmp/roadmind-runtime`).
 - Changes, uploaded documents, audit comments, and generated reports persist during the active container session, **but are lost on service spin-down, restart, or redeploy**, at which point the original NHAI baseline dataset is restored from `/app/seed-data/roadmind.db`.
-- Use `GET /api/admin/backup-db` (and `GET /api/admin/export-uploads`) to download a consistent SQLite backup or uploaded files before spin-down.
+- Administrative export endpoints (`/api/admin/backup-db`, `/api/admin/export-uploads`) return `403 Forbidden` when `FREE_TIER_DEMO_MODE=true` so anonymous public visitors cannot download the database or runtime uploads.
 
 ## Render Dashboard Setup
 1. Push this repository to GitHub (`main` branch).

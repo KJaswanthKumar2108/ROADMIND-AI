@@ -9,8 +9,8 @@ Chainage-aware, cross-document highway engineering assurance platform built for 
 
 ## Quick Start (Local)
 
-1. **Place NHAI Source Files** (optional; missing-source status is displayed honestly if omitted):
-   Put the NH-753B ZIP archives and `Netrang Road Furniture Drawing.pdf` into `./data/nhai-source/`.
+1. **NHAI Source Dataset**:
+   All **15** NH-753B source files in `./data/nhai-source/` are pre-indexed into `./seed-data/roadmind.db` (with compact drawing previews in `./seed-data/page_images/`) for Render Free deployment. Raw PDFs >100 MB (`NH 753B - Plan & Profile.pdf` 355.75 MB, `Netrang Road Furniture Drawing.pdf` 280.37 MB) remain local and are excluded from git.
 
 2. **Configure Environment**:
    Copy `.env.example` to `.env` and optionally set `GEMINI_API_KEY` (the app includes a full deterministic retrieval and OpenCV fallback when no key is set).

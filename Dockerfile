@@ -19,10 +19,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./backend/
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
-COPY seed-data/roadmind.db /app/seed-data/roadmind.db
+COPY seed-data/ /app/seed-data/
 
 RUN useradd --create-home --shell /bin/bash appuser \
     && chmod 444 /app/seed-data/roadmind.db \
+    && chmod -R a+rX /app/seed-data/page_images \
     && mkdir -p /tmp/roadmind-runtime/uploads /tmp/roadmind-runtime/reports /tmp/roadmind-runtime/page_images \
     && chown -R appuser:appuser /app /tmp/roadmind-runtime
 
