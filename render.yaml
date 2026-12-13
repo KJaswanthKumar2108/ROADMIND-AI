@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: roadmind-ai
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: roadmind-data
+      mountPath: /app/data
+      sizeGB: 5
+    envVars:
+      - key: DATA_DIR
+        value: /app/data
+      - key: NHAI_SOURCE_DIR
+        value: /app/data/nhai-source
+      - key: GEMINI_API_KEY
+        sync: false
