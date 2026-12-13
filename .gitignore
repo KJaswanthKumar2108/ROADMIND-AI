@@ -12,7 +12,9 @@ frontend/dist/
 # Environment & Secrets
 .env
 
-# Runtime, Local Backups & Large NHAI Raw Archives (exceeds GitHub 100MB limit)
+# Runtime, Local Backups, Submission Archive & Large NHAI Raw Archives (exceeds GitHub 100MB limit)
 data/
 backups/
+submission-package/
+ROADMIND_AI_HACKATHON_SUBMISSION.zip
 !.gitkeep

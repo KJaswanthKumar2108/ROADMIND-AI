@@ -16,5 +16,7 @@ __pycache__
 !.env.example
 data/
 backups/
+submission-package/
+ROADMIND_AI_HACKATHON_SUBMISSION.zip
 tests/
 *.log
